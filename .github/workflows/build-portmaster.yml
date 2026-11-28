@@ -1,4 +1,4 @@
-name: Build PortMaster Package (Trimui Smart Pro S)
+name: Build PortMaster Packages (Trimui Smart Pro S & Brick Pro)
 
 on:
   push:
@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tên phiên bản PortMaster (vd: pm-v1.0)'
+        description: 'Tên phiên bản Release (vd: pm-v1.4)'
         required: true
-        default: 'pm-v1.3'
+        default: 'pm-v1.4'
 
 permissions:
   contents: write
@@ -30,7 +30,7 @@ jobs:
       - name: Download Go modules
         run: go mod tidy
 
-      - name: Cross-compile static ARM64 binary (Trimui Smart Pro S)
+      - name: Cross-compile static ARM64 binary (Trimui Stock OS)
         env:
           CGO_ENABLED: '0'
           GOOS: linux
@@ -43,7 +43,7 @@ jobs:
           chmod +x portmaster/GameScreenTranslator.sh
           file portmaster/gametranslator/gametranslator-bridge
 
-      - name: Package PortMaster ZIP
+      - name: Package Dual PortMaster ZIPs (Smart Pro S + Brick Pro)
         id: pkg
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
@@ -52,16 +52,32 @@ jobs:
             TAG="${GITHUB_REF_NAME}"
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          cd portmaster
-          zip -r "../GameScreenTranslator-PortMaster-${TAG}.zip" GameScreenTranslator.sh gametranslator/
 
-      - name: Publish GitHub Release
+          # 1. Gói cho Trimui Smart Pro S (màn 16:9 1280x720, fontScale 100)
+          rm -rf dist_sps dist_brick
+          cp -r portmaster dist_sps
+          (cd dist_sps && zip -r "../GameScreenTranslator-TrimuiSmartProS-${TAG}.zip" GameScreenTranslator.sh gametranslator/)
+
+          # 2. Gói cho Trimui Brick / Brick Pro (màn 4:3 1024x768, fontScale 90, phím Select+R2)
+          cp -r portmaster dist_brick
+          sed -i 's/"fontScale": 100/"fontScale": 90/' dist_brick/gametranslator/config.json
+          sed -i 's/Trimui Smart Pro S/Trimui Brick Pro (4:3)/g' dist_brick/gametranslator/port.json
+          (cd dist_brick && zip -r "../GameScreenTranslator-TrimuiBrickPro-${TAG}.zip" GameScreenTranslator.sh gametranslator/)
+
+      - name: Publish GitHub Release (2 thiết bị Trimui)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.pkg.outputs.tag }}
           name: GameScreenTranslator PortMaster ${{ steps.pkg.outputs.tag }}
           body: |
-            - **Nền tảng**: PortMaster — Trimui Smart Pro S (Stock OS / ARM64 `aarch64` static binary)
-            - **Cách cài**: Giải nén thẳng vào thư mục `Data/ports/` trên thẻ nhớ (cùng cấp với các port khác).
-            - **Cấu hình nhanh**: Mở PortMaster → **GameScreenTranslator** → Bật dịch nền → mở trình duyệt điện thoại vào `http://<IP-Trimui>:8765` để dán API Key hoặc nhập file Backup JSON từ bản Android.
-          files: GameScreenTranslator-PortMaster-${{ steps.pkg.outputs.tag }}.zip
+            ### 2 bản cài đặt PortMaster (Trimui Stock OS — Hybrid Anh → Việt)
+            - **`GameScreenTranslator-TrimuiSmartProS-${{ steps.pkg.outputs.tag }}.zip`**: Tối ưu màn 16:9 (`1280×720`, `fontScale: 100%`, gợi ý phím `R3` hoặc `Select + R2`).
+            - **`GameScreenTranslator-TrimuiBrickPro-${{ steps.pkg.outputs.tag }}.zip`**: Tối ưu màn 4:3 (`1024×768`, `fontScale: 90%`, gợi ý phím `Select + R2` do máy không có analog `R3`/`L3`).
+
+            ### Cách cài
+            1. Tải đúng file ZIP của máy bạn và giải nén trực tiếp vào **`Data/ports/`** trên thẻ nhớ.
+            2. Mở **Apps → PortMaster → GameScreenTranslator** để bật dịch nền & tự cấu hình RetroArch.
+            3. Chép file `GameScreenTranslator_Backup_*.json` từ Android vào `Data/ports/gametranslator/` hoặc mở `http://<IP-Trimui>:8765` trên điện thoại để dán API Key.
+          files: |
+            GameScreenTranslator-TrimuiSmartProS-${{ steps.pkg.outputs.tag }}.zip
+            GameScreenTranslator-TrimuiBrickPro-${{ steps.pkg.outputs.tag }}.zip
