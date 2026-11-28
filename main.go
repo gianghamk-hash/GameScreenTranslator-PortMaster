@@ -31,7 +31,7 @@ import (
 type Config struct {
 	APIKeys        string `json:"apiKeys"`
 	ModelName      string `json:"modelName"`
-	SourceLang     string `json:"sourceLang"`
+	TranslationMode string `json:"translationMode"`
 	Style          string `json:"style"`
 	CustomGlossary string `json:"customGlossary"`
 	CinemaOutline  bool   `json:"cinemaOutline"`
@@ -45,7 +45,7 @@ func defaultConfig() Config {
 	return Config{
 		APIKeys:        "",
 		ModelName:      "gemini-3.5-flash-lite",
-		SourceLang:     "AUTO",
+		TranslationMode: "HYBRID",
 		Style:          "RPG_FANTASY",
 		CustomGlossary: "",
 		CinemaOutline:  true,
@@ -66,6 +66,7 @@ type AppState struct {
 	mu           sync.RWMutex
 	cfg          Config
 	cfgPath      string
+	cachePath    string
 	parsedFont   *opentype.Font
 	httpClient   *http.Client
 	keyIndex     int
@@ -80,12 +81,14 @@ func newAppState(cfgPath, fontPath string) *AppState {
 	st := &AppState{
 		cfg:         defaultConfig(),
 		cfgPath:     cfgPath,
+		cachePath:   filepath.Join(filepath.Dir(cfgPath), "cache_envi.json"),
 		httpClient:  &http.Client{Timeout: 18 * time.Second},
 		keyCooldown: make(map[string]time.Time),
 		cache:       make(map[string]string),
 		history:     make([]HistoryItem, 0, 20),
 	}
 	st.loadConfig()
+	st.loadDiskCache()
 	st.tryAutoImportAndroidBackup(filepath.Dir(cfgPath))
 
 	if fb, err := os.ReadFile(fontPath); err == nil {
@@ -112,6 +115,9 @@ func (s *AppState) loadConfig() {
 		if strings.TrimSpace(loaded.ModelName) == "" {
 			loaded.ModelName = "gemini-3.5-flash-lite"
 		}
+		if strings.TrimSpace(loaded.TranslationMode) == "" {
+			loaded.TranslationMode = "HYBRID"
+		}
 		if loaded.Port <= 0 {
 			loaded.Port = 8765
 		}
@@ -128,6 +134,24 @@ func (s *AppState) saveConfigLocked() error {
 		return err
 	}
 	return os.WriteFile(s.cfgPath, b, 0644)
+}
+
+func (s *AppState) loadDiskCache() {
+	b, err := os.ReadFile(s.cachePath)
+	if err != nil {
+		return
+	}
+	var loaded map[string]string
+	if err := json.Unmarshal(b, &loaded); err == nil && loaded != nil {
+		s.cache = loaded
+		log.Printf("Loaded %d offline disk-cached EN->VI entries", len(s.cache))
+	}
+}
+
+func (s *AppState) saveDiskCacheLocked() {
+	if b, err := json.Marshal(s.cache); err == nil {
+		_ = os.WriteFile(s.cachePath, b, 0644)
+	}
 }
 
 func (s *AppState) tryAutoImportAndroidBackup(dir string) {
@@ -171,9 +195,7 @@ func (s *AppState) importAndroidBackupBytes(raw []byte) error {
 	if wrapper.Settings.ModelName != "" {
 		s.cfg.ModelName = wrapper.Settings.ModelName
 	}
-	if wrapper.Settings.SourceLanguage != "" {
-		s.cfg.SourceLang = wrapper.Settings.SourceLanguage
-	}
+	s.cfg.TranslationMode = "HYBRID"
 	if wrapper.Settings.TranslationStyle != "" {
 		s.cfg.Style = wrapper.Settings.TranslationStyle
 	}
@@ -243,21 +265,6 @@ func styleInstruction(style string) string {
 	}
 }
 
-func langDescription(code string) string {
-	switch strings.ToUpper(code) {
-	case "ENGLISH":
-		return "tiếng Anh"
-	case "JAPANESE":
-		return "tiếng Nhật"
-	case "CHINESE":
-		return "tiếng Trung"
-	case "KOREAN":
-		return "tiếng Hàn"
-	default:
-		return "ngôn ngữ gốc trong game (Anh/Nhật/Trung/Hàn)"
-	}
-}
-
 func (s *AppState) translateImageWithGemini(jpegBytes []byte) (string, error) {
 	s.mu.RLock()
 	cfg := s.cfg
@@ -270,8 +277,7 @@ func (s *AppState) translateImageWithGemini(jpegBytes []byte) (string, error) {
 
 	b64 := base64.StdEncoding.EncodeToString(jpegBytes)
 	prompt := fmt.Sprintf(
-		"Bạn là chuyên gia Việt hóa phụ đề game retro. Đọc đoạn thoại hoặc menu (%s) nổi bật nhất trong ảnh game này và dịch sang tiếng Việt. %s Giữ nguyên tên riêng nhân vật, địa danh. ",
-		langDescription(cfg.SourceLang),
+		"Bạn là chuyên gia Việt hóa phụ đề game retro tiếng Anh sang tiếng Việt. Đọc đoạn thoại hoặc menu tiếng Anh nổi bật nhất trong ảnh game này và dịch sang tiếng Việt. %s Giữ nguyên tên riêng nhân vật, địa danh. ",
 		styleInstruction(cfg.Style),
 	)
 	if strings.TrimSpace(cfg.CustomGlossary) != "" {
@@ -614,6 +620,11 @@ func (s *AppState) handleRetroArchAI(w http.ResponseWriter, r *http.Request) {
 	cached, ok := s.cache[cacheKey]
 	s.mu.RUnlock()
 
+	s.mu.RLock()
+	curMode := strings.ToUpper(s.cfg.TranslationMode)
+	curGlossary := s.cfg.CustomGlossary
+	s.mu.RUnlock()
+
 	var translated string
 	if ok {
 		translated = cached
@@ -621,27 +632,54 @@ func (s *AppState) handleRetroArchAI(w http.ResponseWriter, r *http.Request) {
 		s.cacheHits++
 		s.mu.Unlock()
 	} else {
-		translated, err = s.translateImageWithGemini(jpegBuf.Bytes())
-		if err != nil {
-			translated = "Lỗi: " + err.Error()
-		} else if strings.EqualFold(strings.TrimSpace(translated), "NO_TEXT") {
-			translated = ""
-		} else if translated != "" {
-			s.mu.Lock()
-			if len(s.cache) > 150 {
-				s.cache = make(map[string]string)
+		tryOffline := func(fallbackReason string) string {
+			var pngForOcr bytes.Buffer
+			_ = png.Encode(&pngForOcr, decoded)
+			if ocrText, okOcr := runLocalTesseractOCR(filepath.Dir(s.cfgPath), pngForOcr.Bytes()); okOcr {
+				if ocrText == "" {
+					return ""
+				}
+				return translateOfflineEnVi(ocrText, curGlossary) + " (Offline)"
 			}
-			s.cache[cacheKey] = translated
-			s.totalCalls++
-			s.history = append([]HistoryItem{{
-				Time:      time.Now().Format("15:04:05"),
-				Text:      translated,
-				LatencyMs: time.Since(start).Milliseconds(),
-			}}, s.history...)
-			if len(s.history) > 20 {
-				s.history = s.history[:20]
+			if fallbackReason != "" {
+				return fallbackReason + " • Offline cần file offline/tesseract"
 			}
-			s.mu.Unlock()
+			return "Chế độ Offline cần đặt binary tesseract ARM64 vào gametranslator/offline/tesseract (hoặc bật HYBRID + Wi-Fi)"
+		}
+
+		if curMode == "OFFLINE" {
+			translated = tryOffline("")
+		} else {
+			aiRes, aiErr := s.translateImageWithGemini(jpegBuf.Bytes())
+			if aiErr == nil {
+				if strings.EqualFold(strings.TrimSpace(aiRes), "NO_TEXT") {
+					translated = ""
+				} else {
+					translated = aiRes
+					if translated != "" {
+						s.mu.Lock()
+						if len(s.cache) > 600 {
+							s.cache = make(map[string]string)
+						}
+						s.cache[cacheKey] = translated
+						s.saveDiskCacheLocked()
+						s.totalCalls++
+						s.history = append([]HistoryItem{{
+							Time:      time.Now().Format("15:04:05"),
+							Text:      translated,
+							LatencyMs: time.Since(start).Milliseconds(),
+						}}, s.history...)
+						if len(s.history) > 20 {
+							s.history = s.history[:20]
+						}
+						s.mu.Unlock()
+					}
+				}
+			} else if curMode == "HYBRID" {
+				translated = tryOffline("Mất mạng/AI lỗi")
+			} else {
+				translated = "Lỗi: " + aiErr.Error()
+			}
 		}
 	}
 
@@ -693,13 +731,11 @@ const webDashboardHTML = `<!DOCTYPE html>
     <label>Model Gemini</label>
     <input id="modelName" value="gemini-3.5-flash-lite">
 
-    <label>Ngôn ngữ gốc trong game</label>
-    <select id="sourceLang">
-      <option value="AUTO">Tự động (Anh / Nhật / Trung / Hàn)</option>
-      <option value="ENGLISH">Tiếng Anh (EN)</option>
-      <option value="JAPANESE">Tiếng Nhật (JA)</option>
-      <option value="CHINESE">Tiếng Trung (ZH)</option>
-      <option value="KOREAN">Tiếng Hàn (KO)</option>
+    <label>Chế độ dịch (Chỉ Anh → Việt)</label>
+    <select id="translationMode">
+      <option value="HYBRID">Hybrid (AI Gemini + Tự dự phòng Offline)</option>
+      <option value="ONLINE">Chỉ AI Gemini Vision</option>
+      <option value="OFFLINE">Chỉ Offline (Tesseract + Từ điển + Cache đĩa)</option>
     </select>
 
     <label>Văn phong dịch</label>
@@ -756,7 +792,7 @@ async function loadStatus() {
   const c = d.config;
   document.getElementById('apiKeys').value = c.apiKeys || '';
   document.getElementById('modelName').value = c.modelName || 'gemini-3.5-flash-lite';
-  document.getElementById('sourceLang').value = c.sourceLang || 'AUTO';
+  document.getElementById('translationMode').value = c.translationMode || 'HYBRID';
   document.getElementById('style').value = c.style || 'RPG_FANTASY';
   document.getElementById('customGlossary').value = c.customGlossary || '';
   document.getElementById('cinemaOutline').value = String(c.cinemaOutline);
@@ -771,7 +807,7 @@ async function saveCfg() {
   const payload = {
     apiKeys: document.getElementById('apiKeys').value,
     modelName: document.getElementById('modelName').value,
-    sourceLang: document.getElementById('sourceLang').value,
+    translationMode: document.getElementById('translationMode').value,
     style: document.getElementById('style').value,
     customGlossary: document.getElementById('customGlossary').value,
     cinemaOutline: document.getElementById('cinemaOutline').value === 'true',

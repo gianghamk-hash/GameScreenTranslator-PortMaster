@@ -9,7 +9,7 @@ on:
       tag:
         description: 'Tên phiên bản PortMaster (vd: pm-v1.0)'
         required: true
-        default: 'pm-v1.0'
+        default: 'pm-v1.3'
 
 permissions:
   contents: write
@@ -36,7 +36,9 @@ jobs:
           GOOS: linux
           GOARCH: arm64
         run: |
-          go build -ldflags="-s -w" -o portmaster/gametranslator/gametranslator-bridge ./main.go
+          mkdir -p portmaster/gametranslator/offline
+          curl -fsSL "https://github.com/tesseract-ocr/tessdata_fast/raw/main/eng.traineddata" -o portmaster/gametranslator/offline/eng.traineddata || true
+          go build -ldflags="-s -w" -o portmaster/gametranslator/gametranslator-bridge .
           chmod +x portmaster/gametranslator/gametranslator-bridge
           chmod +x portmaster/GameScreenTranslator.sh
           file portmaster/gametranslator/gametranslator-bridge
