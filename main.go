@@ -89,6 +89,7 @@ func newAppState(cfgPath, fontPath string) *AppState {
 	}
 	st.loadConfig()
 	st.loadDiskCache()
+	loadOfflineDictionary(filepath.Dir(cfgPath))
 	st.tryAutoImportAndroidBackup(filepath.Dir(cfgPath))
 
 	if fb, err := os.ReadFile(fontPath); err == nil {
@@ -785,6 +786,15 @@ const webDashboardHTML = `<!DOCTYPE html>
   </div>
 
   <div class="card">
+    <div style="font-weight:700; margin-bottom:6px; color:#00d4ff;">Gói dịch Offline (Anh → Việt)</div>
+    <div class="sub" id="offStatus" style="margin-bottom:8px;">Đang kiểm tra...</div>
+    <div class="row" style="margin-top:4px;">
+      <button class="ok" id="btnDlOff" onclick="downloadOffline()">Tải gói Offline</button>
+      <button class="sec" onclick="deleteOffline()">Xóa gói</button>
+    </div>
+  </div>
+
+  <div class="card">
     <div style="font-weight:700; margin-bottom:6px; color:#00d4ff;">Lịch sử dịch gần nhất</div>
     <div id="hist">Chưa có câu dịch nào.</div>
   </div>
@@ -803,6 +813,10 @@ async function loadStatus() {
   document.getElementById('position').value = c.position || 'BOTTOM';
   document.getElementById('subtitleColor').value = c.subtitleColor || 'WHITE';
   document.getElementById('fontScale').value = c.fontScale || 100;
+  const off = d.offline || {};
+  const totalEntries = (off.phraseCount || 0) + (off.wordCount || 0);
+  const ocrTag = off.tessDataReady ? ('OCR ' + off.tessDataSizeMB + 'MB OK') : 'Chưa tải OCR';
+  document.getElementById('offStatus').textContent = (off.dictLoaded ? ('Từ điển: ' + totalEntries + ' mục • ') : 'Chưa tải từ điển • ') + ocrTag;
   const esc = s => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   const h = d.history || [];
   document.getElementById('hist').innerHTML = h.length ? h.map(x => '<div class="hist"><b>[' + esc(x.time) + ' • ' + x.latencyMs + 'ms]</b> ' + esc(x.text) + '</div>').join('') : 'Chưa có câu dịch nào.';
@@ -833,6 +847,25 @@ async function importJson(input) {
     document.getElementById('msg').textContent = 'File JSON không hợp lệ!';
   }
 }
+async function downloadOffline() {
+  const btn = document.getElementById('btnDlOff');
+  btn.disabled = true;
+  document.getElementById('offStatus').textContent = 'Đang tải gói Offline (Từ điển + OCR ~4MB)...';
+  try {
+    const r = await fetch('/api/offline/download', { method:'POST' });
+    const txt = await r.text();
+    document.getElementById('msg').textContent = r.ok ? 'Đã tải xong gói Offline EN→VI!' : ('Lỗi: ' + txt);
+  } catch (e) {
+    document.getElementById('msg').textContent = 'Lỗi kết nối: ' + e;
+  }
+  btn.disabled = false;
+  loadStatus();
+}
+async function deleteOffline() {
+  await fetch('/api/offline/delete', { method:'POST' });
+  document.getElementById('msg').textContent = 'Đã xóa gói Offline.';
+  loadStatus();
+}
 loadStatus();
 </script>
 </body>
@@ -862,6 +895,7 @@ func main() {
 			"history":    state.history,
 			"totalCalls": state.totalCalls,
 			"cacheHits":  state.cacheHits,
+			"offline":    getOfflinePackStatus(filepath.Dir(state.cfgPath)),
 		}
 		state.mu.RUnlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -905,6 +939,19 @@ func main() {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		w.WriteHeader(http.StatusOK)
+	})
+
+	mux.HandleFunc("/api/offline/download", func(w http.ResponseWriter, r *http.Request) {
+		if err := downloadOfflinePack(filepath.Dir(state.cfgPath)); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+
+	mux.HandleFunc("/api/offline/delete", func(w http.ResponseWriter, r *http.Request) {
+		deleteOfflinePack(filepath.Dir(state.cfgPath))
 		w.WriteHeader(http.StatusOK)
 	})
 

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tên phiên bản Release (vd: pm-v1.4)'
+        description: 'Tên phiên bản Release (vd: pm-v1.5)'
         required: true
-        default: 'pm-v1.4'
+        default: 'pm-v1.5'
 
 permissions:
   contents: write
