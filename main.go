@@ -765,7 +765,7 @@ async function loadStatus() {
   document.getElementById('fontScale').value = c.fontScale || 100;
   const esc = s => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   const h = d.history || [];
-  document.getElementById('hist').innerHTML = h.length ? h.map(x => `<div class="hist"><b>[${esc(x.time)} • ${x.latencyMs}ms]</b> ${esc(x.text)}</div>`).join('') : 'Chưa có câu dịch nào.';
+  document.getElementById('hist').innerHTML = h.length ? h.map(x => '<div class="hist"><b>[' + esc(x.time) + ' • ' + x.latencyMs + 'ms]</b> ' + esc(x.text) + '</div>').join('') : 'Chưa có câu dịch nào.';
 }
 async function saveCfg() {
   const payload = {
