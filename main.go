@@ -176,7 +176,7 @@ func (s *AppState) importAndroidBackupBytes(raw []byte) error {
 		Settings struct {
 			APIKey            string `json:"apiKey"`
 			ModelName         string `json:"modelName"`
-			SourceLanguage    string `json:"sourceLanguage"`
+			TranslationMode   string `json:"translationMode"`
 			TranslationStyle  string `json:"translationStyle"`
 			CustomGlossary    string `json:"customGlossary"`
 			CinemaOutlineMode bool   `json:"cinemaOutlineMode"`
@@ -195,7 +195,11 @@ func (s *AppState) importAndroidBackupBytes(raw []byte) error {
 	if wrapper.Settings.ModelName != "" {
 		s.cfg.ModelName = wrapper.Settings.ModelName
 	}
-	s.cfg.TranslationMode = "HYBRID"
+	if strings.TrimSpace(wrapper.Settings.TranslationMode) != "" {
+		s.cfg.TranslationMode = strings.ToUpper(strings.TrimSpace(wrapper.Settings.TranslationMode))
+	} else {
+		s.cfg.TranslationMode = "HYBRID"
+	}
 	if wrapper.Settings.TranslationStyle != "" {
 		s.cfg.Style = wrapper.Settings.TranslationStyle
 	}
@@ -874,6 +878,9 @@ func main() {
 		incoming.Port = state.cfg.Port
 		if strings.TrimSpace(incoming.ModelName) == "" {
 			incoming.ModelName = "gemini-3.5-flash-lite"
+		}
+		if strings.TrimSpace(incoming.TranslationMode) == "" {
+			incoming.TranslationMode = "HYBRID"
 		}
 		if incoming.FontScale < 60 || incoming.FontScale > 160 {
 			incoming.FontScale = 100

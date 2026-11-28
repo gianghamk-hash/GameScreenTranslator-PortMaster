@@ -67,7 +67,7 @@ stop_bridge() {
     [ -n "$PID" ] && kill "$PID" 2>/dev/null
     rm -f "$PIDFILE"
   fi
-  pkill -f "gametranslator-bridge" 2>/dev/null
+  pkill -x "gametranslator-bridge" 2>/dev/null
 }
 
 patch_retroarch() {

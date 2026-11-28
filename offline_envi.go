@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -118,21 +120,23 @@ func translateOfflineEnVi(src string, customGlossary string) string {
 	words := strings.Fields(body)
 	out := make([]string, 0, len(words))
 	for i, w := range words {
-		lead := ""
-		trail := ""
-		core := w
-		for len(core) > 0 && strings.ContainsRune("\"'([<", rune(core[0])) {
-			lead += string(core[0])
-			core = core[1:]
+		runes := []rune(w)
+		start := 0
+		end := len(runes)
+		for start < end && strings.ContainsRune("\"'([<“‘", runes[start]) {
+			start++
 		}
-		for len(core) > 0 && strings.ContainsRune("\"'.,!?;:)]>", rune(core[len(core)-1])) {
-			trail = string(core[len(core)-1]) + trail
-			core = core[:len(core)-1]
+		for end > start && strings.ContainsRune("\"'.,!?;:)]>”’", runes[end-1]) {
+			end--
 		}
+		lead := string(runes[:start])
+		coreRunes := runes[start:end]
+		trail := string(runes[end:])
+		core := string(coreRunes)
 		low := strings.ToLower(core)
 		if v, ok := customMap[low]; ok {
 			out = append(out, lead+v+trail)
-		} else if i > 0 && len(core) > 1 && unicode.IsUpper(rune(core[0])) && !unicode.IsUpper(rune(core[1])) {
+		} else if i > 0 && len(coreRunes) > 1 && unicode.IsUpper(coreRunes[0]) && !unicode.IsUpper(coreRunes[1]) {
 			// Giữ nguyên tên riêng (vd: Midgar, Shinra, Cloud)
 			out = append(out, w)
 		} else if v, ok := coreWordEnVi[low]; ok {
@@ -162,7 +166,9 @@ func runLocalTesseractOCR(baseDir string, pngBytes []byte) (string, bool) {
 		args = append(args, "--tessdata-dir", tessDataDir)
 	}
 
-	cmd := exec.Command(tessBin, args...)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, tessBin, args...)
 	cmd.Stdin = bytes.NewReader(pngBytes)
 	var outBuf bytes.Buffer
 	cmd.Stdout = &outBuf
