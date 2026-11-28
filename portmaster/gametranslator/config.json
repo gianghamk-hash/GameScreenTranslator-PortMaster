@@ -1,0 +1,12 @@
+{
+  "apiKeys": "",
+  "modelName": "gemini-3.5-flash-lite",
+  "sourceLang": "AUTO",
+  "style": "RPG_FANTASY",
+  "customGlossary": "",
+  "cinemaOutline": true,
+  "subtitleColor": "WHITE",
+  "position": "BOTTOM",
+  "fontScale": 100,
+  "port": 8765
+}

@@ -1,0 +1,21 @@
+{
+  "version": 3,
+  "name": "gametranslator.zip",
+  "items": [
+    "GameScreenTranslator.sh",
+    "gametranslator/"
+  ],
+  "items_opt": null,
+  "attr": {
+    "title": "GameScreenTranslator",
+    "porter": "Giang",
+    "desc": "Dich game retro thoi gian thuc sang tieng Viet bang Gemini Vision + RetroArch AI Service (Trimui Smart Pro S Stock OS).",
+    "inst": "Mo PortMaster -> GameScreenTranslator de bat dich nen, sau do truy cap http://<IP-Trimui>:8765 tren dien thoai de dan API Key hoac nhap file Backup JSON Android.",
+    "genres": [
+      "utility"
+    ],
+    "arch": [
+      "aarch64"
+    ]
+  }
+}
